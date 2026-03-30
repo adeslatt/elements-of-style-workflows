@@ -1,0 +1,127 @@
+name: CI — Lint, validate, and test
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+
+  # ── Job 1: Validate notebooks can be parsed ─────────────────────────────
+  validate-notebooks:
+    name: Validate Jupyter notebooks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install nbformat
+        run: pip install nbformat
+
+      - name: Validate all notebooks parse as valid JSON
+        run: |
+          python - <<'EOF'
+          import nbformat, pathlib, sys
+          errors = []
+          for nb_path in pathlib.Path("chapters").rglob("*.ipynb"):
+              try:
+                  nbformat.read(str(nb_path), as_version=4)
+                  print(f"OK: {nb_path}")
+              except Exception as e:
+                  errors.append(f"FAIL: {nb_path}: {e}")
+          if errors:
+              for e in errors:
+                  print(e, file=sys.stderr)
+              sys.exit(1)
+          print(f"\nAll {len(list(pathlib.Path('chapters').rglob('*.ipynb')))} notebooks valid.")
+          EOF
+
+  # ── Job 2: Validate Dockerfiles ─────────────────────────────────────────
+  validate-dockerfiles:
+    name: Validate Dockerfiles with hadolint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run hadolint on all Dockerfiles
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          recursive: true
+          ignore: DL3008,DL3013,DL3059
+
+  # ── Job 3: Validate R script syntax ─────────────────────────────────────
+  validate-r:
+    name: Validate R scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up R
+        uses: r-lib/actions/setup-r@v2
+
+      - name: Check R script syntax
+        run: |
+          for f in $(find containers -name "*.R"); do
+            echo "Checking: $f"
+            Rscript --vanilla -e "parse(file='$f')" || exit 1
+          done
+          echo "All R scripts parse successfully."
+
+  # ── Job 4: Validate Python script syntax ────────────────────────────────
+  validate-python:
+    name: Validate Python scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Check Python syntax
+        run: |
+          for f in $(find containers -name "*.py"); do
+            echo "Checking: $f"
+            python -m py_compile "$f" || exit 1
+          done
+          echo "All Python scripts parse successfully."
+
+  # ── Job 5: Check README files exist for all chapters ────────────────────
+  check-structure:
+    name: Check repository structure
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify required files exist
+        run: |
+          REQUIRED=(
+            "README.md"
+            "LICENSE"
+            "chapters/chapter-03/README.md"
+            "chapters/chapter-03/FEEDBACK.md"
+            "chapters/chapter-09/README.md"
+            "containers/scanpy-qc/Dockerfile"
+            "containers/scanpy-qc/scanpy_qc.py"
+            "containers/limma-voom/Dockerfile"
+            "containers/limma-voom/pseudobulk_de.R"
+            "data/metadata/README.md"
+          )
+          MISSING=()
+          for f in "${REQUIRED[@]}"; do
+            if [ ! -f "$f" ]; then
+              MISSING+=("$f")
+            fi
+          done
+          if [ ${#MISSING[@]} -gt 0 ]; then
+            echo "Missing required files:"
+            printf '%s\n' "${MISSING[@]}"
+            exit 1
+          fi
+          echo "All required files present."
