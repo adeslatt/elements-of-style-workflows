@@ -317,7 +317,59 @@ two systems (git and Dropbox) that both want to manage file state.
 
 ---
 
-## 10. Quick Reference
+## 10. The Edit-on-GitHub Trap: Stash Before You Sync
+
+Here is a scenario that catches everyone at least once:
+
+1. You edit a file locally but do not commit
+2. You realize the same file needs a fix on upstream
+3. You edit it directly on GitHub (the web interface)
+4. You sync your fork on GitHub (the "Sync fork" button)
+5. You run `git pull` locally
+
+Git refuses:
+
+```
+error: Your local changes to the following files would be overwritten by merge:
+    nextflow.config
+Please commit your changes or stash them before you merge.
+Aborting
+```
+
+Your local edit conflicts with the version you just synced from
+GitHub. You do not want to commit the local version — you want
+the GitHub version. The fix is `git stash`:
+
+```bash
+# Shelve your local changes temporarily
+git stash
+
+# Pull the synced version from GitHub
+git pull origin main
+
+# Drop the stash (your local edit is no longer needed)
+git stash drop
+```
+
+`git stash` saves your uncommitted changes on a stack and reverts
+your working tree to the last commit. After pulling, `git stash drop`
+discards them. If you wanted to re-apply them on top of the new
+code, you would use `git stash pop` instead — but in this case,
+the GitHub edit supersedes the local one.
+
+**When to stash vs when to commit:**
+- **Stash** when your local changes are experimental or superseded
+- **Commit** when your local changes are the ones you want to keep
+- **Never** force-pull or `checkout -- .` without checking what
+  you would lose
+
+This connects to Lesson 1 — write clearly. If you find yourself
+editing the same file in two places, something about your workflow
+is unclear. Pick one place to make changes and be consistent.
+
+---
+
+## 11. Quick Reference
 
 ### Daily commands
 
@@ -363,6 +415,11 @@ git cherry-pick --abort
 
 # Skip an empty cherry-pick
 git cherry-pick --skip
+
+# Stash local changes, pull, discard stash
+git stash
+git pull origin main
+git stash drop
 
 # See what is on a remote
 git fetch upstream
