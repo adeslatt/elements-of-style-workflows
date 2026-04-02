@@ -1,0 +1,413 @@
+# 4.3 Git Survival Guide for Multi-Remote Biomedical Workflows
+
+*Every example in this section happened during real development of
+the NIH-NLM sc-nsforest-qc-nf single-cell quality control pipeline.
+The mistakes are real. The fixes are tested.*
+
+---
+
+## 1. The Basics You Already Know (and One Thing You Don't)
+
+You know `git add`, `git commit`, `git push`. You have used
+`git clone`. You may even have made a pull request.
+
+Here is the one thing most tutorials skip:
+
+**Git tracks content, not files.** When git says "nothing to commit,
+working tree clean," it means the content of every tracked file
+matches what is stored. It does not mean your project is in good
+shape. It does not mean the right version is deployed. It does not
+mean your cloud platform pulled the latest image.
+
+Keep this in mind. It will save you hours.
+
+---
+
+## 2. Forking: Your Copy, Their Repository
+
+When you fork a repository on GitHub, you get an independent copy.
+Your fork and the original (upstream) start identical, then diverge
+as each side makes changes.
+
+```
+upstream (NIH-NLM/sc-nsforest-qc-nf)     your fork (adeslatt/sc-nsforest-qc-nf)
+         |                                          |
+         v                                          v
+    commit A                                   commit A
+    commit B  <-- shared history -->           commit B
+    commit C  (upstream moves ahead)           commit D  (you move ahead)
+    commit E                                   commit F
+```
+
+### Setting up both remotes
+
+After cloning your fork, add the upstream remote:
+
+```bash
+git clone https://github.com/adeslatt/sc-nsforest-qc-nf.git
+cd sc-nsforest-qc-nf
+
+# Your fork is 'origin' (automatic)
+git remote -v
+# origin  https://github.com/adeslatt/sc-nsforest-qc-nf.git (fetch)
+# origin  https://github.com/adeslatt/sc-nsforest-qc-nf.git (push)
+
+# Add the institution's repo as 'upstream'
+git remote add upstream https://github.com/NIH-NLM/sc-nsforest-qc-nf.git
+
+git remote -v
+# origin    https://github.com/adeslatt/sc-nsforest-qc-nf.git (fetch)
+# origin    https://github.com/adeslatt/sc-nsforest-qc-nf.git (push)
+# upstream  https://github.com/NIH-NLM/sc-nsforest-qc-nf.git (fetch)
+# upstream  https://github.com/NIH-NLM/sc-nsforest-qc-nf.git (push)
+```
+
+**Your fork will diverge from upstream. Plan for it.**
+
+The moment you make a commit on your fork that does not belong on
+upstream — for example, redirecting `publishDir` to your own S3
+bucket — your histories have permanently diverged. This is not a
+problem. It is a feature. But you must be aware of it.
+
+---
+
+## 3. The Publish Commit Trap
+
+Here is a real scenario that cost half a day:
+
+You fork a pipeline. You change one line in `publish_results.nf`
+to redirect output to your own GitHub repository instead of the
+institution's. You commit this:
+
+```
+50e53ab fork: redirect publish destination to adeslatt/elements-of-style-workflows
+```
+
+Then you fix four bugs. Your commit history now looks like this:
+
+```
+c49544a corrected call
+a345b85 underscores wrong - hyphens for choices
+0f60fcd fixed parsing
+bed2f0b default to silhouette-score-col is correct
+50e53ab fork: redirect publish destination       <-- THIS ONE
+```
+
+You want to push the four bug fixes to upstream. But `50e53ab`
+is in the middle of your history. A simple `git push upstream main`
+would push all five commits — including the one that redirects
+publishing away from the institution's repository.
+
+**You cannot push your main branch to upstream.** Not without
+carrying the publish redirect along.
+
+### The solution: cherry-pick
+
+`git cherry-pick` applies individual commits by hash. You pick
+only the ones you want:
+
+```bash
+# Start from upstream's main
+git fetch upstream
+git checkout -b clean-main upstream/main
+
+# Pick only the bug fixes (skip 50e53ab)
+git cherry-pick bed2f0b 0f60fcd a345b85 c49544a
+
+# Push to the institution's repo
+git push upstream clean-main:main
+```
+
+**Cherry-pick is your scalpel. Merge is your sledgehammer.**
+
+Use `git merge` when you want everything from a branch.
+Use `git cherry-pick` when you want specific commits.
+In a multi-remote workflow, you will use cherry-pick far more
+often than you expect.
+
+---
+
+## 4. When Cherry-Pick Says "Already Applied"
+
+Sometimes git tells you a cherry-picked commit is empty:
+
+```
+The previous cherry-pick is now empty, possibly due to conflict
+resolution. If you wish to commit it anyway, use:
+    git commit --allow-empty
+Otherwise, please use 'git cherry-pick --skip'
+```
+
+This means the changes in that commit already exist on the target
+branch — perhaps from a prior pull request that was merged, or from
+a parallel commit that made the same change independently.
+
+**Do not panic.** Just skip it:
+
+```bash
+git cherry-pick --skip
+```
+
+If you are cherry-picking a sequence of commits and several are
+empty, keep skipping. Git will tell you when the sequence is done.
+
+---
+
+## 5. The Clean-Main Pattern
+
+When your local `main` has diverged too far from upstream and you
+need to push specific changes, the cleanest approach is:
+
+```bash
+# Fetch latest from upstream
+git fetch upstream
+
+# Create a fresh branch from upstream's main
+git checkout -b clean-main upstream/main
+
+# Cherry-pick only the commits you want
+git cherry-pick <hash1> <hash2> <hash3>
+
+# Push directly to upstream's main
+git push upstream clean-main:main
+```
+
+This pattern gives you a branch that is guaranteed to be compatible
+with upstream, containing only your chosen commits. No merge
+conflicts from your fork-specific changes. No accidental publish
+redirects.
+
+**When to use it:**
+- You have fork-specific commits mixed with upstream-worthy fixes
+- `git push upstream main` is rejected as non-fast-forward
+- Your main branch has diverged and `git pull` would create a
+  messy merge commit
+
+---
+
+## 6. Resolving "Non-Fast-Forward" Rejections
+
+```
+! [rejected]  main -> main (non-fast-forward)
+error: failed to push some refs
+hint: Updates were rejected because the tip of your current branch
+hint: is behind its remote counterpart.
+```
+
+This means someone pushed to the remote since your last fetch.
+Do not force-push. Instead:
+
+```bash
+git fetch upstream
+git rebase upstream/main
+git push upstream HEAD:main
+```
+
+If the rebase says your commits were "skipped previously applied,"
+it means they are already on upstream — someone else merged them,
+or a PR was accepted. Check:
+
+```bash
+git log --oneline upstream/main -5
+```
+
+If your changes are there, you are done. There is nothing to push.
+
+---
+
+## 7. Container Image Tags: Why `:latest` Is a Trap
+
+Cloud platforms like CloudOS cache container images aggressively.
+When your `nextflow.config` says:
+
+```groovy
+container = 'ghcr.io/nih-nlm/sc-nsforest-qc-nf/nsforest:latest'
+```
+
+The platform may use a cached version of `:latest` even after you
+push a new image. The tag `:latest` is mutable — it points to
+whatever was pushed most recently, but the platform does not know
+that the pointer changed.
+
+**The fix:** Tag with the git commit SHA.
+
+```groovy
+container = 'ghcr.io/nih-nlm/sc-nsforest-qc-nf/nsforest:08903ecc434ec6a2'
+```
+
+To get the current SHA:
+
+```bash
+git log --oneline -1
+# 08903ec  fix: dendrogram negative distances
+
+# Or the full SHA (some registries need it)
+git rev-parse HEAD
+# 08903ecc434ec6a26692458817fbb25450ab551a
+```
+
+**Tag container images with commit SHAs, not `:latest`.** (This connects
+to Lesson 5 — test input for plausibility. A SHA tag is how you verify
+that the right code is running.)
+
+When something breaks on the cloud, the first question is always
+"which version of the code is running?" A SHA tag answers that
+immediately. `:latest` answers "whatever was most recent at some
+unknown point in the past."
+
+---
+
+## 8. GitHub Actions and Path Filters
+
+Your repository may have GitHub Actions that build Docker images.
+A common question: if I change a Nextflow file (not a Docker file),
+does the Docker image rebuild?
+
+It depends on the workflow trigger:
+
+```yaml
+# This rebuilds on ANY push to main
+on:
+  push:
+    branches: [main]
+
+# This rebuilds only when Docker-related files change
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'container/**'
+      - 'Dockerfile'
+```
+
+If your workflow uses the first pattern (no path filter), every
+push to main triggers a rebuild — even if you only changed a
+`.nf` file. This is wasteful but safe.
+
+If it uses path filters, changes to Nextflow files will not
+trigger a Docker rebuild. You must manually trigger the build
+or change a file in the filtered path.
+
+**Check your `.github/workflows/` directory** to understand what
+triggers what. Surprises here cost time and cloud compute credits.
+
+---
+
+## 9. The Dropbox Problem
+
+If your git repository lives inside a Dropbox-synced folder,
+you may encounter mysterious behavior:
+
+- `git status` shows "up to date" when files have clearly changed
+- `git add` silently does nothing
+- Files are "untracked" even though they exist in tracked directories
+
+Dropbox's filesystem synchronization can interfere with git's
+index. The `.git` directory contains binary index files that
+Dropbox may partially sync, corrupt, or lock.
+
+**Workarounds:**
+- Run `git add -f <file>` to force-add files git does not see
+- If that fails, refresh the index: `git update-index --no-assume-unchanged <file>`
+- Consider keeping your git repositories outside Dropbox and
+  syncing results separately
+
+This is not a git bug. It is a filesystem-level conflict between
+two systems (git and Dropbox) that both want to manage file state.
+
+---
+
+## 10. Quick Reference
+
+### Daily commands
+
+```bash
+# See what changed
+git status
+git diff
+
+# Save your work
+git add <specific-files>
+git commit -m "descriptive message"
+
+# Stay current with upstream
+git fetch upstream
+git log --oneline upstream/main -5
+```
+
+### Multi-remote commands
+
+```bash
+# Set up remotes
+git remote add upstream https://github.com/ORG/REPO.git
+git remote -v
+
+# Push to upstream (not your fork)
+git push upstream main
+
+# Cherry-pick specific commits
+git cherry-pick <hash>
+
+# The clean-main pattern
+git checkout -b clean-main upstream/main
+git cherry-pick <hash1> <hash2>
+git push upstream clean-main:main
+```
+
+### Recovery commands
+
+```bash
+# Abort a stuck merge or cherry-pick
+git merge --abort
+git cherry-pick --abort
+
+# Skip an empty cherry-pick
+git cherry-pick --skip
+
+# See what is on a remote
+git fetch upstream
+git log --oneline upstream/main -5
+
+# Check if a file is being ignored
+git check-ignore -v <file>
+```
+
+### Container tagging
+
+```bash
+# Get short SHA for config
+git log --oneline -1
+
+# Get full SHA for container registry
+git rev-parse HEAD
+
+# Check which image a process uses
+grep 'container' nextflow.config
+```
+
+---
+
+## Summary
+
+Working with git in a multi-remote biomedical workflow is not the
+same as working with git on a solo project. The complexity comes
+from two realities:
+
+1. **You have fork-specific changes** (publish destinations, test
+   data paths) that must never reach upstream.
+2. **You have bug fixes and features** that must reach upstream
+   without carrying the fork-specific changes along.
+
+Cherry-pick and the clean-main pattern handle this cleanly.
+Container SHA tagging prevents cloud caching surprises.
+And checking `git remote -v` before every push prevents the
+"wrong remote" mistake that has bitten every developer at least
+once.
+
+**The most important git command is not `commit` or `push`.
+It is `git log --oneline -5`. Know where you are before you
+decide where to go.**
+
+---
+
+*Next: Chapter 5 — Containerization*
