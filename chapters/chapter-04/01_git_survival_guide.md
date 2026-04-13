@@ -71,7 +71,172 @@ problem. It is a feature. But you must be aware of it.
 
 ---
 
-## 3. The Publish Commit Trap
+## 3. Fork Patterns: How Much Should You Diverge?
+
+Forking is easy. The hard question is: **how do you customise a fork
+for your own use while still benefiting from upstream improvements?**
+
+This is not hypothetical. During development of this book we ran
+`adeslatt/sc-nsforest-qc-nf` — a fork of `NIH-NLM/sc-nsforest-qc-nf` —
+against the JAX endometriosis dataset. The pipeline needed one change:
+publish results to *our* repository, not NIH-NLM's.
+
+The question became: where do you put that change so that it does not
+cause problems when NIH-NLM improves the pipeline tomorrow?
+
+### The diff that tells the story
+
+```bash
+git fetch upstream
+git diff upstream/main main --stat
+```
+
+```
+ .github/workflows/docs.yml         | 4 +++-
+ data/endometriosis_Tan_2022.csv    | 2 +-
+ modules/publish/publish_results.nf | 4 ++--
+ nextflow.config                    | 2 +-
+ params/chapter09.json              | 9 +++++++++
+ 5 files changed, 16 insertions(+), 5 deletions(-), 1 new file
+```
+
+Five files differ from upstream. But they differ for **different reasons**:
+
+| File | Why it differs | Risk if upstream changes it |
+|------|---------------|---------------------------|
+| `docs.yml` | Bug fix (Node.js 16 → 20, fork guard) | Low — we should PR this upstream |
+| `publish_results.nf` | Bug fix (hardcoded clone dir) | Low — we should PR this upstream |
+| `nextflow.config` | Bug fix (missing closing quote) | Low — we should PR this upstream |
+| `data/endometriosis_Tan_2022.csv` | Our dataset, our annotation choice | Medium — upstream may update this file |
+| `params/chapter09.json` | **Our customisation only** | **Zero — upstream will never touch this** |
+
+This taxonomy is the key insight:
+
+> **Know which files upstream owns. Do not put your customisations there.**
+
+### The three fork patterns
+
+**Pattern 1 — Rebase your branch onto upstream (for active contributors)**
+
+Keep a named branch for your changes. When upstream improves, rebase:
+
+```bash
+git fetch upstream
+git rebase upstream/main my-branch
+git push origin my-branch --force-with-lease
+```
+
+Your customisation "floats" on top of upstream forever.
+This is the Linux kernel pattern — used by thousands of driver maintainers.
+It requires understanding rebase, but is the cleanest long-term solution.
+
+**Pattern 2 — Params file (for users, not contributors)**
+
+*This is what we use for the book.*
+
+Move all your customisations into a file that upstream will **never** touch.
+In Nextflow, that is a params file:
+
+```bash
+# params/chapter09.json  — lives in YOUR fork, upstream ignores params/
+{
+  "publish_repo":     "adeslatt/elements-of-style-workflows",
+  "publish_dest_dir": "docs/chapter-09/results",
+  "datasets_csv":     "data/endometriosis_Tan_2022.csv",
+  "organ":            "endometrium"
+}
+```
+
+Run it with:
+
+```bash
+nextflow run main.nf \
+  -params-file params/chapter09.json \
+  --github_token <token>
+```
+
+Fork `main` stays mergeable with upstream forever because:
+- `nextflow.config` is untouched — no conflicts
+- `params/` is a new directory upstream does not own
+- Bug fixes in other files can be PRed back cleanly
+
+This is the nf-core institutional convention — every hospital or research
+institute that runs nf-core pipelines uses a `<site>.config` or params file
+that they own entirely. Upstream never conflicts with it.
+
+**Pattern 3 — Cherry-pick selectively (for pragmatic divergence)**
+
+Accept the fork will diverge. When upstream fixes something you care about,
+cherry-pick that specific commit:
+
+```bash
+git cherry-pick <upstream-commit-sha>
+```
+
+Do not try to sync wholesale. Pick what matters. This is what most
+bioinformatics groups actually do in practice.
+
+### Applying Pattern 2
+
+Here is the exact sequence used for this book:
+
+```bash
+# 1. Create the params directory (upstream doesn't have it — no conflicts possible)
+mkdir -p params
+
+# 2. Write your customisations here, not in nextflow.config
+cat > params/chapter09.json << 'EOF'
+{
+  "publish_repo":     "adeslatt/elements-of-style-workflows",
+  "publish_dest_dir": "docs/chapter-09/results",
+  "datasets_csv":     "data/endometriosis_Tan_2022.csv",
+  "organ":            "endometrium",
+  "uberon_json":      "data/uberon_endometrium.json",
+  "disease_json":     "data/disease_endometriosis.json",
+  "hsapdv_json":      "data/hsapdv_reproductive_age.json"
+}
+EOF
+
+# 3. Commit to fork main — this is safe, upstream will never conflict here
+git add params/chapter09.json
+git commit -m "book: add params/chapter09.json for Chapter 9 endometriosis run"
+git push origin main
+
+# 4. Verify what truly differs from upstream
+git fetch upstream
+git diff upstream/main main --stat
+# Only params/chapter09.json should be purely yours
+# Everything else should be PRable bug fixes
+```
+
+Now when NIH-NLM updates `nextflow.config`, `publish_results.nf`, or adds
+new datasets, you can sync with:
+
+```bash
+git fetch upstream
+git merge upstream/main
+# No conflict — params/chapter09.json is yours alone
+```
+
+### The diff surface area principle
+
+> **Minimise the diff surface area between your fork and upstream.**
+
+Every file you modify is a potential future conflict. Every file you add
+that upstream does not own is conflict-free forever.
+
+Ask yourself before every fork customisation:
+- Does this change belong upstream? → Open a PR
+- Does this change serve only my use case? → Put it in a file upstream will never touch
+
+If the answer to both is "yes" — it belongs upstream AND serves your use
+case — open the PR. That is how open source improves: someone using
+the software hits a problem, fixes it, and contributes back. You become
+a contributor, not just a consumer.
+
+---
+
+## 4. The Publish Commit Trap
 
 Here is a real scenario that cost half a day:
 

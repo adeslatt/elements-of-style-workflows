@@ -39,7 +39,8 @@ Reusing an available repository with fork, and how to keep in
 sync with a parent project. This section includes a complete
 survival guide for multi-remote workflows drawn from real
 pipeline development — cherry-picking, the clean-main pattern,
-and recovering from diverged histories.
+fork patterns (rebase / params file / cherry-pick), the diff
+surface area principle, and recovering from diverged histories.
 
 **4.4 Git Routine 2: Extend and Collaborate**
 Extend your current code and use Git and GitHub to keep track
@@ -64,6 +65,9 @@ chapter-04/
 ## New concepts introduced in this chapter
 
 - Your fork will diverge from upstream. Plan for it.
+- **Minimise the diff surface area** between your fork and upstream —
+  put customisations in files upstream will never touch.
+- The params-file pattern: your configuration in `params/`, conflict-free forever.
 - Cherry-pick is your scalpel. Merge is your sledgehammer.
   Know when to use each.
 - Tag container images with commit SHAs, not `:latest`.
